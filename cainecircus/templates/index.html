@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>TADC - MASTER BUILD</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: 'Courier New', monospace; color: white; user-select: none; }
+        #hud { position: fixed; top: 10px; left: 10px; background: rgba(0,0,0,0.8); padding: 15px; border: 1px solid #f0f; z-index: 500; border-radius: 10px; }
+        #chat-container { position: fixed; bottom: 20px; left: 20px; width: 320px; height: 220px; background: rgba(0,0,0,0.9); border: 2px solid #ff80ed; border-radius: 15px; display: flex; flex-direction: column; z-index: 1500; }
+        #chat-display { flex: 1; overflow-y: auto; padding: 10px; font-size: 13px; color: #ff80ed; }
+        #chat-input { background: #111; border: none; border-top: 1px solid #ff80ed; color: white; padding: 12px; outline: none; }
+        #admin { position: fixed; top: 10px; right: 10px; background: rgba(0,0,0,0.95); padding: 20px; border: 2px solid #0f0; display: none; z-index: 2000; border-radius: 10px; width: 240px; }
+        select { width: 100%; margin: 10px 0; background: #222; color: #0f0; border: 1px solid #0f0; padding: 5px; }
+    </style>
+</head>
+<body>
+
+    <div id="hud">
+        <b style="color:yellow;">GLOINKS: <span id="score">0</span>/10</b><br>
+        <b>W,A,S,D</b>: MOVE | <b>SPACE</b>: JUMP<br>
+        <b>V</b>: VOICE (<span id="mic" style="color:red;">OFF</span>)<br>
+        <b>K</b>: ADMIN | <b>Y</b>: LOCK MOUSE
+    </div>
+
+    <div id="admin">
+        <h3 style="color:#0f0; margin-top:0;">CIRCUS CONTROL</h3>
+        
+        <label>🎪 TENT SIZE: <span id="scale-val">15</span></label>
+        <input type="range" min="1" max="250" value="15" style="width:100%" oninput="updateTentScale(this.value)">
+        
+        <label>🎵 JUKEBOX</label>
+        <select onchange="changeMusic(this.value)">
+            <option value="music.mp4">Main Theme</option>
+            <option value="music2.mp4">Alt Theme</option>
+        </select>
+
+        <button onclick="toggleAdmin()" style="width:100%; margin-top:10px; cursor:pointer;">CLOSE (K)</button>
+    </div>
+
+    <div id="chat-container">
+        <div id="chat-display">Caine: Use V to talk to me!</div>
+        <input id="chat-input" placeholder="Type a message...">
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+
+    <script>
+        let scene, camera, renderer, caine, tent, score=0;
+        let move = {f:false, b:false, l:false, r:false}, yaw=0, pitch=0;
+        let velY = 0, isJumping = false, gloinks = [];
+
+        // 🎵 MUSIC SYSTEM
+        const music = new Audio('../static/music.mp4'); 
+        music.loop = true; 
+        music.volume = 0.2;
+
+        function changeMusic(file) {
+            music.src = `../static/${file}`;
+            music.play();
+        }
+
+        // 🎤 VOICE SYSTEM (Multiple lines)
+        const voiceLines = [
+            '../voice/cainevoice.mp4',
+            '../voice/line2.mp4',
+            '../voice/line3.mp4'
+        ];
+        const caineAudio = new Audio();
+
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        const recognition = SpeechRecognition ? new SpeechRecognition() : null;
+
+        if(recognition) {
+            recognition.onstart = () => { document.getElementById('mic').innerText="ON"; document.getElementById('mic').style.color="#0f0"; };
+            recognition.onresult = (e) => {
+                const text = e.results[0][0].transcript.toLowerCase();
+                addMsg("YOU", text);
+                
+                // Play a random line if you mention Caine or Hello
+                if(text.includes("hello") || text.includes("caine")) {
+                    const randomLine = voiceLines[Math.floor(Math.random() * voiceLines.length)];
+                    caineAudio.src = randomLine;
+                    caineAudio.play();
+                }
+            };
+            recognition.onend = () => { document.getElementById('mic').innerText="OFF"; document.getElementById('mic').style.color="red"; };
+        }
+
+        function updateTentScale(val) {
+            document.getElementById('scale-val').innerText = val;
+            if(tent) tent.scale.set(val, val, val); // Only scales the tent
+        }
+
+        function toggleAdmin() {
+            const a = document.getElementById('admin');
+            a.style.display = (a.style.display==='block') ? 'none' : 'block';
+            if(a.style.display==='block') document.exitPointerLock();
+        }
+
+        function addMsg(user, text) {
+            const d = document.getElementById('chat-display');
+            d.innerHTML += `<div><b>${user}:</b> ${text}</div>`;
+            d.scrollTop = d.scrollHeight;
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050010);
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 10000);
+            camera.position.set(0, 5, 10);
+
+            renderer = new THREE.WebGLRenderer({antialias:true});
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            scene.add(new THREE.AmbientLight(0xffffff, 2.0));
+
+            const loader = new THREE.GLTFLoader();
+            loader.load('tent.glb', (g) => { tent = g.scene; tent.scale.set(15,15,15); scene.add(tent); });
+            loader.load('caine.glb', (g) => { caine = g.scene; caine.position.set(0, 25, -40); scene.add(caine); });
+
+            // Spawn Gloinks
+            for(let i=0; i<10; i++) {
+                const g = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 8), new THREE.MeshPhongMaterial({color:0xaa00ff}));
+                g.position.set((Math.random()-0.5)*100, 2, (Math.random()-0.5)*100);
+                scene.add(g);
+                gloinks.push(g);
+            }
+
+            music.play();
+            
+            document.addEventListener('mousemove', (e) => {
+                if(document.pointerLockElement) {
+                    yaw -= e.movementX*0.002;
+                    pitch = Math.max(-1.5, Math.min(1.5, pitch - e.movementY*0.002));
+                }
+            });
+            animate();
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            camera.rotation.set(pitch, yaw, 0, 'YXZ');
+
+            const speed = 0.8;
+            const sin = Math.sin(yaw), cos = Math.cos(yaw);
+            if(move.f) { camera.position.x -= sin * speed; camera.position.z -= cos * speed; }
+            if(move.b) { camera.position.x += sin * speed; camera.position.z += cos * speed; }
+            if(move.l) { camera.position.x -= cos * speed; camera.position.z += sin * speed; }
+            if(move.r) { camera.position.x += cos * speed; camera.position.z -= sin * speed; }
+
+            velY -= 0.05; camera.position.y += velY;
+            if(camera.position.y < 5) { camera.position.y = 5; velY = 0; isJumping = false; }
+
+            gloinks.forEach((g, i) => {
+                if(camera.position.distanceTo(g.position) < 5) {
+                    scene.remove(g); gloinks.splice(i, 1);
+                    score++; document.getElementById('score').innerText = score;
+                }
+            });
+
+            if(caine) { 
+                caine.lookAt(camera.position); 
+                caine.position.y = 25 + Math.sin(Date.now()*0.002)*3; 
+            }
+            renderer.render(scene, camera);
+        }
+
+        window.onkeydown = (e) => {
+            if(document.activeElement.id === 'chat-input') {
+                if(e.code==='Enter') {
+                    addMsg("YOU", document.getElementById('chat-input').value);
+                    document.getElementById('chat-input').value = "";
+                    document.getElementById('chat-input').blur();
+                    document.body.requestPointerLock();
+                }
+                return;
+            }
+            if(e.code==='KeyW') move.f=true; if(e.code==='KeyS') move.b=true;
+            if(e.code==='KeyA') move.l=true; if(e.code==='KeyD') move.r=true;
+            if(e.code==='KeyK') toggleAdmin();
+            if(e.code==='KeyY') document.body.requestPointerLock();
+            if(e.code==='KeyV' && recognition) recognition.start();
+            if(e.code==='Space' && !isJumping) { velY = 1.1; isJumping = true; }
+            if(e.code==='Enter') document.getElementById('chat-input').focus();
+        };
+        window.onkeyup = (e) => {
+            if(e.code==='KeyW') move.f=false; if(e.code==='KeyS') move.b=false;
+            if(e.code==='KeyA') move.l=false; if(e.code==='KeyD') move.r=false;
+        };
+
+        init();
+    </script>
+</body>
+</html>
